@@ -5,8 +5,14 @@
 
 create extension if not exists pgcrypto;
 
+-- Todo vive en el schema "nexusstock" para poder compartir un mismo proyecto de Supabase con otras apps.
+-- En Supabase: Settings › Data API › Exposed schemas → agrega "nexusstock".
+create schema if not exists nexusstock;
+grant usage on schema nexusstock to anon, authenticated;
+
+
 -- ───────────────────────── Empresas y usuarios ─────────────────────────
-create table public.organizations (
+create table nexusstock.organizations (
   id          uuid primary key default gen_random_uuid(),
   name        text not null check (length(btrim(name)) between 2 and 120),
   rnc         text check (rnc ~ '^(\d{9}|\d{11})$'),
@@ -18,43 +24,43 @@ create table public.organizations (
   created_at  timestamptz not null default now()
 );
 
-create table public.memberships (
-  org_id     uuid not null references public.organizations on delete cascade,
+create table nexusstock.memberships (
+  org_id     uuid not null references nexusstock.organizations on delete cascade,
   user_id    uuid not null references auth.users on delete cascade,
   role       text not null default 'admin' check (role in ('admin', 'ventas', 'almacen')),
   created_at timestamptz not null default now(),
   primary key (org_id, user_id)
 );
-create index on public.memberships (user_id);
+create index on nexusstock.memberships (user_id);
 
 -- ¿El usuario actual pertenece a la empresa? (con roles opcionales)
-create or replace function public.has_role(o uuid, roles text[] default null)
-returns boolean language sql stable security definer set search_path = public as $$
+create or replace function nexusstock.has_role(o uuid, roles text[] default null)
+returns boolean language sql stable security definer set search_path = nexusstock, public as $$
   select exists (
-    select 1 from public.memberships m
+    select 1 from nexusstock.memberships m
     where m.org_id = o and m.user_id = auth.uid() and (roles is null or m.role = any (roles))
   );
 $$;
 
-create or replace function public.require_role(o uuid, roles text[] default null)
-returns void language plpgsql stable security definer set search_path = public as $$
+create or replace function nexusstock.require_role(o uuid, roles text[] default null)
+returns void language plpgsql stable security definer set search_path = nexusstock, public as $$
 begin
   if auth.uid() is null then raise exception 'No has iniciado sesión' using errcode = '28000'; end if;
-  if not public.has_role(o, roles) then raise exception 'No tienes permiso para esta acción' using errcode = '42501'; end if;
+  if not nexusstock.has_role(o, roles) then raise exception 'No tienes permiso para esta acción' using errcode = '42501'; end if;
 end $$;
 
 -- ───────────────────────── Catálogo e inventario ─────────────────────────
-create table public.warehouses (
+create table nexusstock.warehouses (
   id         uuid primary key default gen_random_uuid(),
-  org_id     uuid not null references public.organizations on delete cascade,
+  org_id     uuid not null references nexusstock.organizations on delete cascade,
   name       text not null check (length(btrim(name)) between 2 and 80),
   created_at timestamptz not null default now(),
   unique (org_id, name)
 );
 
-create table public.products (
+create table nexusstock.products (
   id               uuid primary key default gen_random_uuid(),
-  org_id           uuid not null references public.organizations on delete cascade,
+  org_id           uuid not null references nexusstock.organizations on delete cascade,
   sku              text not null check (length(btrim(sku)) between 1 and 40),
   name             text not null check (length(btrim(name)) between 2 and 160),
   category         text not null default 'General',
@@ -67,73 +73,73 @@ create table public.products (
   unique (org_id, sku)
 );
 
-create table public.stock (
-  org_id       uuid not null references public.organizations on delete cascade,
-  product_id   uuid not null references public.products on delete cascade,
-  warehouse_id uuid not null references public.warehouses on delete cascade,
+create table nexusstock.stock (
+  org_id       uuid not null references nexusstock.organizations on delete cascade,
+  product_id   uuid not null references nexusstock.products on delete cascade,
+  warehouse_id uuid not null references nexusstock.warehouses on delete cascade,
   qty          numeric(14,3) not null default 0 check (qty >= 0),
   primary key (product_id, warehouse_id)
 );
-create index on public.stock (org_id);
+create index on nexusstock.stock (org_id);
 
-create table public.movements (
+create table nexusstock.movements (
   id           uuid primary key default gen_random_uuid(),
-  org_id       uuid not null references public.organizations on delete cascade,
+  org_id       uuid not null references nexusstock.organizations on delete cascade,
   created_at   timestamptz not null default now(),
-  product_id   uuid not null references public.products on delete cascade,
+  product_id   uuid not null references nexusstock.products on delete cascade,
   type         text not null check (type in ('entrada', 'salida', 'traspaso', 'venta', 'ajuste', 'anulacion')),
   qty          numeric(14,3) not null,
-  from_wh      uuid references public.warehouses on delete set null,
-  to_wh        uuid references public.warehouses on delete set null,
+  from_wh      uuid references nexusstock.warehouses on delete set null,
+  to_wh        uuid references nexusstock.warehouses on delete set null,
   note         text not null default '',
   user_id      uuid references auth.users on delete set null
 );
-create index on public.movements (org_id, created_at desc);
-create index on public.movements (product_id, type, created_at);
+create index on nexusstock.movements (org_id, created_at desc);
+create index on nexusstock.movements (product_id, type, created_at);
 
 -- Ventas semanales históricas importadas (para que el pronóstico tenga datos desde el día uno).
-create table public.sales_history (
-  org_id     uuid not null references public.organizations on delete cascade,
-  product_id uuid not null references public.products on delete cascade,
+create table nexusstock.sales_history (
+  org_id     uuid not null references nexusstock.organizations on delete cascade,
+  product_id uuid not null references nexusstock.products on delete cascade,
   week_start date not null,
   qty        numeric(14,3) not null check (qty >= 0),
   primary key (product_id, week_start)
 );
 
 -- ───────────────────────── Compras ─────────────────────────
-create table public.suppliers (
+create table nexusstock.suppliers (
   id         uuid primary key default gen_random_uuid(),
-  org_id     uuid not null references public.organizations on delete cascade,
+  org_id     uuid not null references nexusstock.organizations on delete cascade,
   name       text not null check (length(btrim(name)) between 2 and 120),
   rnc        text check (rnc ~ '^(\d{9}|\d{11})$'),
   unique (org_id, name)
 );
 
-create table public.purchase_orders (
+create table nexusstock.purchase_orders (
   id           uuid primary key default gen_random_uuid(),
-  org_id       uuid not null references public.organizations on delete cascade,
+  org_id       uuid not null references nexusstock.organizations on delete cascade,
   folio        text not null,
   created_at   timestamptz not null default now(),
   supplier     text not null,
-  product_id   uuid not null references public.products on delete restrict,
+  product_id   uuid not null references nexusstock.products on delete restrict,
   qty          numeric(14,3) not null check (qty > 0),
-  warehouse_id uuid not null references public.warehouses on delete restrict,
+  warehouse_id uuid not null references nexusstock.warehouses on delete restrict,
   cost         numeric(14,2) not null check (cost >= 0),
   status       text not null default 'pendiente' check (status in ('pendiente', 'recibida', 'cancelada')),
   unique (org_id, folio)
 );
 
 -- ───────────────────────── Facturación e-CF ─────────────────────────
-create table public.invoices (
+create table nexusstock.invoices (
   id           uuid primary key default gen_random_uuid(),
-  org_id       uuid not null references public.organizations on delete cascade,
+  org_id       uuid not null references nexusstock.organizations on delete cascade,
   encf         text not null check (encf ~ '^E3[12]\d{10}$'),
   ecf_type     text not null check (ecf_type in ('31', '32')),
   created_at   timestamptz not null default now(),
   customer     text not null,
   rnc          text check (rnc = '' or rnc ~ '^(\d{9}|\d{11})$'),
   payment      text not null check (payment in ('contado', 'credito')),
-  warehouse_id uuid not null references public.warehouses on delete restrict,
+  warehouse_id uuid not null references nexusstock.warehouses on delete restrict,
   subtotal     numeric(14,2) not null,
   itbis        numeric(14,2) not null,
   total        numeric(14,2) not null,
@@ -142,45 +148,45 @@ create table public.invoices (
   unique (org_id, encf),
   check (ecf_type = '32' or (rnc is not null and rnc <> ''))
 );
-create index on public.invoices (org_id, created_at desc);
+create index on nexusstock.invoices (org_id, created_at desc);
 
-create table public.invoice_lines (
+create table nexusstock.invoice_lines (
   id          uuid primary key default gen_random_uuid(),
-  org_id      uuid not null references public.organizations on delete cascade,
-  invoice_id  uuid not null references public.invoices on delete cascade,
-  product_id  uuid not null references public.products on delete restrict,
+  org_id      uuid not null references nexusstock.organizations on delete cascade,
+  invoice_id  uuid not null references nexusstock.invoices on delete cascade,
+  product_id  uuid not null references nexusstock.products on delete restrict,
   description text not null,
   qty         numeric(14,3) not null check (qty > 0),
   price       numeric(14,2) not null check (price >= 0)
 );
-create index on public.invoice_lines (invoice_id);
+create index on nexusstock.invoice_lines (invoice_id);
 
 -- ───────────────────────── Seguridad: lectura solo de tu empresa ─────────────────────────
 do $$
 declare t text;
 begin
   foreach t in array array['organizations','memberships','warehouses','products','stock','movements','sales_history','suppliers','purchase_orders','invoices','invoice_lines'] loop
-    execute format('alter table public.%I enable row level security', t);
-    execute format('revoke all on public.%I from anon, authenticated', t);
-    execute format('grant select on public.%I to authenticated', t);
+    execute format('alter table nexusstock.%I enable row level security', t);
+    execute format('revoke all on nexusstock.%I from anon, authenticated', t);
+    execute format('grant select on nexusstock.%I to authenticated', t);
   end loop;
 end $$;
 
-create policy org_read on public.organizations for select to authenticated using (public.has_role(id));
-create policy member_read on public.memberships for select to authenticated using (public.has_role(org_id));
+create policy org_read on nexusstock.organizations for select to authenticated using (nexusstock.has_role(id));
+create policy member_read on nexusstock.memberships for select to authenticated using (nexusstock.has_role(org_id));
 do $$
 declare t text;
 begin
   foreach t in array array['warehouses','products','stock','movements','sales_history','suppliers','purchase_orders','invoices','invoice_lines'] loop
-    execute format('create policy org_read on public.%I for select to authenticated using (public.has_role(org_id))', t);
+    execute format('create policy org_read on nexusstock.%I for select to authenticated using (nexusstock.has_role(org_id))', t);
   end loop;
 end $$;
 
 -- ───────────────────────── Funciones (todas las escrituras) ─────────────────────────
 
 -- Crea la empresa del usuario que se acaba de registrar y lo hace administrador.
-create or replace function public.create_organization(p_name text, p_rnc text default null, p_address text default null, p_warehouse text default 'Almacén principal')
-returns uuid language plpgsql security definer set search_path = public as $$
+create or replace function nexusstock.create_organization(p_name text, p_rnc text default null, p_address text default null, p_warehouse text default 'Almacén principal')
+returns uuid language plpgsql security definer set search_path = nexusstock, public as $$
 declare o uuid;
 begin
   if auth.uid() is null then raise exception 'No has iniciado sesión' using errcode = '28000'; end if;
@@ -191,8 +197,8 @@ begin
   return o;
 end $$;
 
-create or replace function public.update_organization(p_org uuid, p_name text, p_rnc text, p_address text)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function nexusstock.update_organization(p_org uuid, p_name text, p_rnc text, p_address text)
+returns void language plpgsql security definer set search_path = nexusstock, public as $$
 begin
   perform require_role(p_org, array['admin']);
   update organizations set name = btrim(p_name), rnc = nullif(regexp_replace(coalesce(p_rnc, ''), '\D', '', 'g'), ''), address = nullif(btrim(p_address), '')
@@ -200,8 +206,8 @@ begin
 end $$;
 
 -- Agrega a un compañero que ya tenga cuenta en NexusStock.
-create or replace function public.add_member(p_org uuid, p_email text, p_role text)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function nexusstock.add_member(p_org uuid, p_email text, p_role text)
+returns void language plpgsql security definer set search_path = nexusstock, public as $$
 declare u uuid;
 begin
   perform require_role(p_org, array['admin']);
@@ -211,8 +217,8 @@ begin
     on conflict (org_id, user_id) do update set role = excluded.role;
 end $$;
 
-create or replace function public.remove_member(p_org uuid, p_user uuid)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function nexusstock.remove_member(p_org uuid, p_user uuid)
+returns void language plpgsql security definer set search_path = nexusstock, public as $$
 begin
   perform require_role(p_org, array['admin']);
   if p_user = auth.uid() then raise exception 'No puedes quitarte a ti mismo' using errcode = '22023'; end if;
@@ -220,16 +226,16 @@ begin
 end $$;
 
 -- Lista de miembros con su correo (auth.users no es legible desde el cliente).
-create or replace function public.list_members(p_org uuid)
+create or replace function nexusstock.list_members(p_org uuid)
 returns table (user_id uuid, email text, role text, created_at timestamptz)
-language plpgsql stable security definer set search_path = public as $$
+language plpgsql stable security definer set search_path = nexusstock, public as $$
 begin
   perform require_role(p_org);
   return query select m.user_id, u.email::text, m.role, m.created_at from memberships m join auth.users u on u.id = m.user_id where m.org_id = p_org order by m.created_at;
 end $$;
 
-create or replace function public.add_warehouse(p_org uuid, p_name text)
-returns uuid language plpgsql security definer set search_path = public as $$
+create or replace function nexusstock.add_warehouse(p_org uuid, p_name text)
+returns uuid language plpgsql security definer set search_path = nexusstock, public as $$
 declare w uuid;
 begin
   perform require_role(p_org, array['admin']);
@@ -239,8 +245,8 @@ begin
 end $$;
 
 -- Crea o edita un producto. p_initial: [{"warehouse_id": "...", "qty": 10}] solo al crear.
-create or replace function public.save_product(p_org uuid, p_id uuid, p_sku text, p_name text, p_category text, p_unit text, p_cost numeric, p_price numeric, p_lead integer, p_initial jsonb default '[]')
-returns uuid language plpgsql security definer set search_path = public as $$
+create or replace function nexusstock.save_product(p_org uuid, p_id uuid, p_sku text, p_name text, p_category text, p_unit text, p_cost numeric, p_price numeric, p_lead integer, p_initial jsonb default '[]')
+returns uuid language plpgsql security definer set search_path = nexusstock, public as $$
 declare pid uuid; r record;
 begin
   perform require_role(p_org, array['admin', 'almacen']);
@@ -267,8 +273,8 @@ begin
 end $$;
 
 -- Entrada, salida, traspaso o ajuste de inventario.
-create or replace function public.move_stock(p_org uuid, p_product uuid, p_type text, p_qty numeric, p_from uuid, p_to uuid, p_note text)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function nexusstock.move_stock(p_org uuid, p_product uuid, p_type text, p_qty numeric, p_from uuid, p_to uuid, p_note text)
+returns void language plpgsql security definer set search_path = nexusstock, public as $$
 begin
   perform require_role(p_org, array['admin', 'almacen']);
   if p_qty is null or p_qty <= 0 then raise exception 'La cantidad debe ser mayor que cero' using errcode = '22023'; end if;
@@ -290,8 +296,8 @@ begin
           coalesce(nullif(btrim(p_note), ''), p_type), auth.uid());
 end $$;
 
-create or replace function public.create_po(p_org uuid, p_product uuid, p_qty numeric, p_warehouse uuid, p_supplier text)
-returns text language plpgsql security definer set search_path = public as $$
+create or replace function nexusstock.create_po(p_org uuid, p_product uuid, p_qty numeric, p_warehouse uuid, p_supplier text)
+returns text language plpgsql security definer set search_path = nexusstock, public as $$
 declare n integer; f text; c numeric;
 begin
   perform require_role(p_org, array['admin', 'almacen']);
@@ -305,8 +311,8 @@ begin
   return f;
 end $$;
 
-create or replace function public.receive_po(p_org uuid, p_po uuid)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function nexusstock.receive_po(p_org uuid, p_po uuid)
+returns void language plpgsql security definer set search_path = nexusstock, public as $$
 declare o record;
 begin
   perform require_role(p_org, array['admin', 'almacen']);
@@ -316,8 +322,8 @@ begin
   insert into movements (org_id, product_id, type, qty, to_wh, note, user_id) values (p_org, o.product_id, 'entrada', o.qty, o.warehouse_id, o.folio || ' recibida', auth.uid());
 end $$;
 
-create or replace function public.cancel_po(p_org uuid, p_po uuid)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function nexusstock.cancel_po(p_org uuid, p_po uuid)
+returns void language plpgsql security definer set search_path = nexusstock, public as $$
 begin
   perform require_role(p_org, array['admin', 'almacen']);
   update purchase_orders set status = 'cancelada' where id = p_po and org_id = p_org and status = 'pendiente';
@@ -326,8 +332,8 @@ end $$;
 
 -- Emite un e-CF: asigna el eNCF de la secuencia, calcula ITBIS y descuenta existencias. Todo o nada.
 -- p_lines: [{"product_id": "...", "qty": 2}] · el precio se toma del catálogo.
-create or replace function public.create_invoice(p_org uuid, p_type text, p_customer text, p_rnc text, p_payment text, p_warehouse uuid, p_lines jsonb)
-returns uuid language plpgsql security definer set search_path = public as $$
+create or replace function nexusstock.create_invoice(p_org uuid, p_type text, p_customer text, p_rnc text, p_payment text, p_warehouse uuid, p_lines jsonb)
+returns uuid language plpgsql security definer set search_path = nexusstock, public as $$
 declare
   inv uuid; n bigint; code text; rate numeric; sub numeric := 0; r record; rnc_d text;
 begin
@@ -373,8 +379,8 @@ begin
   return inv;
 end $$;
 
-create or replace function public.cancel_invoice(p_org uuid, p_invoice uuid)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function nexusstock.cancel_invoice(p_org uuid, p_invoice uuid)
+returns void language plpgsql security definer set search_path = nexusstock, public as $$
 declare i record; l record;
 begin
   perform require_role(p_org, array['admin', 'ventas']);
@@ -387,9 +393,9 @@ begin
 end $$;
 
 -- Ventas por semana de las últimas N semanas: historial importado + facturas emitidas.
-create or replace function public.weekly_sales(p_org uuid, p_weeks integer default 52)
+create or replace function nexusstock.weekly_sales(p_org uuid, p_weeks integer default 52)
 returns table (product_id uuid, week_start date, qty numeric)
-language plpgsql stable security definer set search_path = public as $$
+language plpgsql stable security definer set search_path = nexusstock, public as $$
 declare start date := date_trunc('week', now())::date - p_weeks * 7; -- semanas completas + la semana en curso
 begin
   perform require_role(p_org);
@@ -404,8 +410,8 @@ begin
 end $$;
 
 -- Importa ventas semanales históricas: [{"sku": "ELE-1001", "week_start": "2026-01-05", "qty": 40}]
-create or replace function public.import_sales_history(p_org uuid, p_rows jsonb)
-returns integer language plpgsql security definer set search_path = public as $$
+create or replace function nexusstock.import_sales_history(p_org uuid, p_rows jsonb)
+returns integer language plpgsql security definer set search_path = nexusstock, public as $$
 declare n integer;
 begin
   perform require_role(p_org, array['admin']);
@@ -418,5 +424,5 @@ begin
 end $$;
 
 -- Permisos: solo usuarios con sesión pueden llamar a las funciones.
-revoke execute on all functions in schema public from public, anon;
-grant execute on all functions in schema public to authenticated;
+revoke execute on all functions in schema nexusstock from public, anon;
+grant execute on all functions in schema nexusstock to authenticated;
