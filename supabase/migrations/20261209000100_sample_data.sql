@@ -1,7 +1,7 @@
 -- Datos de ejemplo opcionales: una ferretería dominicana con 14 artículos y 52 semanas de ventas.
 -- Sirve para probar NexusStock antes de cargar el catálogo real. Solo funciona en una empresa sin productos.
-create or replace function public.load_sample_data(p_org uuid)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function nexusstock.load_sample_data(p_org uuid)
+returns void language plpgsql security definer set search_path = nexusstock, public as $$
 declare
   whs uuid[]; pid uuid; i integer := 0; r record; base numeric; trend numeric; season numeric; weekly numeric; total numeric; w integer;
   this_week date := date_trunc('week', now())::date;
@@ -58,5 +58,5 @@ begin
   end loop;
 end $$;
 
-revoke execute on function public.load_sample_data(uuid) from public, anon;
-grant execute on function public.load_sample_data(uuid) to authenticated;
+revoke execute on function nexusstock.load_sample_data(uuid) from public, anon;
+grant execute on function nexusstock.load_sample_data(uuid) to authenticated;
